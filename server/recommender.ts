@@ -61,47 +61,47 @@ interface ParsedCandidate {
   aNoteForYou: string;
 }
 
-const HARD_TOTAL_BUDGET_MS = 1750;
+const PRIMARY_BUDGET_MS = 1750;
+const FALLBACK_BUDGET_MS = 4500;
 
-export async function generateVerifiedRecommendation(
-  answers: ReaderAnswers,
-  excludeTitles: string[] = []
-): Promise<BookRecommendation> {
+function isTransientModelError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /503|UNAVAILABLE|high demand|overloaded|500|502|504|temporarily|ECONNRESET|ETIMEDOUT/i.test(
+    msg
+  );
+}
+
+function formatReadableModelError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (raw.includes('GEMINI_API_KEY') || raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED')) {
+    return raw;
+  }
+  if (/503|UNAVAILABLE|high demand/i.test(raw)) {
+    return 'The curator AI is briefly busy with high demand. Please click "Reveal My Book" again in a moment.';
+  }
+  return raw;
+}
+
+async function attemptStreamAndVerify(params: {
+  ai: GoogleGenAI;
+  model: 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
+  thinkingLevel: ThinkingLevel;
+  contents: string;
+  systemInstruction: string;
+  maxPages: number;
+  budgetMs: number;
+}): Promise<BookRecommendation> {
+  const { ai, model, thinkingLevel, contents, systemInstruction, maxPages, budgetMs } = params;
   const startedAt = Date.now();
-  const ai = getGeminiClient();
-  const profileText = formatReaderProfile(answers);
-  const currentYear = new Date().getFullYear();
-  const maxPages = getMaxPagesForSchedule(answers.q6);
-  const targetMaxPages = maxPages <= 150 ? 145 : Math.max(150, maxPages - 20);
-  const ageGuidance = getAgeGuidance(answers.q7);
-  const priorityListText = formatPriorityLibraryPromptList(excludeTitles);
-  const exclusionNote =
-    excludeTitles.length > 0 ? `\nExclude: ${excludeTitles.join(', ')}.` : '';
 
+  const streamTimeoutMs = model === 'gemini-3.5-flash-lite' ? 2400 : 5000;
   const stream = await ai.models.generateContentStream({
-    model: 'gemini-3.5-flash-lite',
-    contents: `Reader Profile:\n${profileText}${exclusionNote}\n\nSHASHA'S PRIORITY MAIN LIBRARY (pick from this list FIRST whenever a title genuinely fits their profile, age, and <= ${maxPages} pages limit; ONLY go outside this list if none of these books suit the reader):\n${priorityListText}\n\nOutput 3 ranked book matches strictly <= ${maxPages} pages (aim under ${targetMaxPages} pages), suited to their age group, in this exact tagged format:
-BOOK1: Title | Author
-BOOK2: Title | Author
-BOOK3: Title | Author
-WHY1: 2 short sentences why Book 1 fits their 7 answers.
-DISC1: 2 short sentences what they might discover in Book 1.
-NOTE1: 1 warm personal sentence for their current life phase.
-WHY2: 1 short sentence why Book 2 fits.
-DISC2: 1 short sentence what they might discover in Book 2.
-NOTE2: 1 warm sentence.
-WHY3: 1 short sentence why Book 3 fits.
-DISC3: 1 short sentence what they might discover in Book 3.
-NOTE3: 1 warm sentence.`,
+    model,
+    contents,
     config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-      systemInstruction: `You are Shasha's private librarian. Synthesize all 7 answers holistically (curiosity, life phase, outcome, reading experience, depth, reading schedule, and age group).
-HARD RULES:
-1. PRIORITY LIBRARY FIRST: Always prioritize recommending books from Shasha's Priority Main Library list provided in the prompt. Only recommend a book outside that list if NO book on the list fits the reader's answers, age group, and page limit (in which case pick a popular, trending book published 1990-${currentYear}).
-2. ${ageGuidance}
-3. Strictly <= ${maxPages} pages (do NOT pick 350+ page books like Thinking Fast and Slow, Shoe Dog, Sapiens, The Snowball, or 48 Laws of Power when <= 300 pages is required; if weekend/short-moment reader <= 150 pages, ONLY pick truly short books <= 150 pages such as The Little Prince, The Prophet, The Stranger, or The Art of War — or a popular 1990-${currentYear} book strictly <= 150 pages if none of those match their answers/age).
-4. Use exact published book title and primary author.
-5. Output ONLY the exact 12 tagged lines (BOOK1..3, WHY1..3, DISC1..3, NOTE1..3) with no markdown or extra text.`,
+      abortSignal: AbortSignal.timeout(streamTimeoutMs),
+      thinkingConfig: { thinkingLevel },
+      systemInstruction,
     },
   });
 
@@ -123,7 +123,7 @@ HARD RULES:
         const author = match[2].trim();
         if (title && author) {
           candidateTitles[idx] = { title, author };
-          const remaining = Math.max(450, HARD_TOTAL_BUDGET_MS - (Date.now() - startedAt));
+          const remaining = Math.max(600, budgetMs - (Date.now() - startedAt));
           const allowPre1990 = isInPriorityLibrary(title);
           verificationPromises[idx] = verifyBookInCatalogueFast(
             title,
@@ -173,7 +173,7 @@ HARD RULES:
     throw new Error('Could not parse candidate recommendations. Please try again.');
   }
 
-  const remainingBudget = Math.max(120, HARD_TOTAL_BUDGET_MS - (Date.now() - startedAt));
+  const remainingBudget = Math.max(200, budgetMs - (Date.now() - startedAt));
   await new Promise<void>((resolve) => {
     let done = false;
     const finish = () => {
@@ -269,4 +269,91 @@ HARD RULES:
     aNoteForYou: chosenNotes.aNoteForYou,
     profileSummary: 'Curated for your current reading season.',
   };
+}
+
+export async function generateVerifiedRecommendation(
+  answers: ReaderAnswers,
+  excludeTitles: string[] = []
+): Promise<BookRecommendation> {
+  const ai = getGeminiClient();
+  const profileText = formatReaderProfile(answers);
+  const currentYear = new Date().getFullYear();
+  const maxPages = getMaxPagesForSchedule(answers.q6);
+  const targetMaxPages = maxPages <= 150 ? 145 : Math.max(150, maxPages - 20);
+  const ageGuidance = getAgeGuidance(answers.q7);
+  const priorityListText = formatPriorityLibraryPromptList(excludeTitles);
+  const exclusionNote =
+    excludeTitles.length > 0 ? `\nExclude: ${excludeTitles.join(', ')}.` : '';
+
+  const contents = `Reader Profile:\n${profileText}${exclusionNote}\n\nSHASHA'S PRIORITY MAIN LIBRARY (pick from this list FIRST whenever a title genuinely fits their profile, age, and <= ${maxPages} pages limit; ONLY go outside this list if none of these books suit the reader):\n${priorityListText}\n\nOutput 3 ranked book matches strictly <= ${maxPages} pages (aim under ${targetMaxPages} pages), suited to their age group, in this exact tagged format:
+BOOK1: Title | Author
+BOOK2: Title | Author
+BOOK3: Title | Author
+WHY1: 2 short sentences why Book 1 fits their 7 answers.
+DISC1: 2 short sentences what they might discover in Book 1.
+NOTE1: 1 warm personal sentence for their current life phase.
+WHY2: 1 short sentence why Book 2 fits.
+DISC2: 1 short sentence what they might discover in Book 2.
+NOTE2: 1 warm sentence.
+WHY3: 1 short sentence why Book 3 fits.
+DISC3: 1 short sentence what they might discover in Book 3.
+NOTE3: 1 warm sentence.`;
+
+  const systemInstruction = `You are Shasha's private librarian. Synthesize all 7 answers holistically (curiosity, life phase, outcome, reading experience, depth, reading schedule, and age group).
+HARD RULES:
+1. PRIORITY LIBRARY FIRST: Always prioritize recommending books from Shasha's Priority Main Library list provided in the prompt. Only recommend a book outside that list if NO book on the list fits the reader's answers, age group, and page limit (in which case pick a popular, trending book published 1990-${currentYear}).
+2. ${ageGuidance}
+3. Strictly <= ${maxPages} pages (do NOT pick 350+ page books like Thinking Fast and Slow, Shoe Dog, Sapiens, The Snowball, or 48 Laws of Power when <= 300 pages is required; if weekend/short-moment reader <= 150 pages, ONLY pick truly short books <= 150 pages such as The Little Prince, The Prophet, The Stranger, or The Art of War — or a popular 1990-${currentYear} book strictly <= 150 pages if none of those match their answers/age).
+4. Use exact published book title and primary author.
+5. Output ONLY the exact 12 tagged lines (BOOK1..3, WHY1..3, DISC1..3, NOTE1..3) with no markdown or extra text.`;
+
+  const attempts: Array<{
+    model: 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
+    thinkingLevel: ThinkingLevel;
+    budgetMs: number;
+    delayMs: number;
+  }> = [
+    {
+      model: 'gemini-3.5-flash-lite',
+      thinkingLevel: ThinkingLevel.MINIMAL,
+      budgetMs: PRIMARY_BUDGET_MS,
+      delayMs: 0,
+    },
+    {
+      model: 'gemini-4-hydrogen',
+      thinkingLevel: ThinkingLevel.LOW,
+      budgetMs: FALLBACK_BUDGET_MS,
+      delayMs: 120,
+    },
+  ];
+
+  let lastError: unknown;
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
+    if (attempt.delayMs > 0) {
+      await new Promise((r) => setTimeout(r, attempt.delayMs));
+    }
+    try {
+      return await attemptStreamAndVerify({
+        ai,
+        model: attempt.model,
+        thinkingLevel: attempt.thinkingLevel,
+        contents,
+        systemInstruction,
+        maxPages,
+        budgetMs: attempt.budgetMs,
+      });
+    } catch (err) {
+      lastError = err;
+      if (!isTransientModelError(err) && i === 0) {
+        // Retry once on fallback model only if transient upstream failure; otherwise rethrow unless last attempt
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('GEMINI_API_KEY') || msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED')) {
+          throw err;
+        }
+      }
+    }
+  }
+
+  throw new Error(formatReadableModelError(lastError));
 }

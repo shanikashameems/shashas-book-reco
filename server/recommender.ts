@@ -61,12 +61,12 @@ interface ParsedCandidate {
   aNoteForYou: string;
 }
 
-const PRIMARY_BUDGET_MS = 1750;
+const PRIMARY_BUDGET_MS = 1950;
 const FALLBACK_BUDGET_MS = 4500;
 
 function isTransientModelError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return /503|UNAVAILABLE|high demand|overloaded|500|502|504|temporarily|ECONNRESET|ETIMEDOUT/i.test(
+  return /503|UNAVAILABLE|high demand|overloaded|500|502|504|temporarily|ECONNRESET|ETIMEDOUT|aborted|abort|timeout/i.test(
     msg
   );
 }
@@ -76,8 +76,8 @@ function formatReadableModelError(err: unknown): string {
   if (raw.includes('GEMINI_API_KEY') || raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED')) {
     return raw;
   }
-  if (/503|UNAVAILABLE|high demand/i.test(raw)) {
-    return 'The curator AI is briefly busy with high demand. Please click "Reveal My Book" again in a moment.';
+  if (/503|UNAVAILABLE|high demand|aborted|abort|timeout/i.test(raw)) {
+    return 'The curator AI is briefly busy. Please click "Reveal My Book" again in a moment.';
   }
   return raw;
 }
@@ -94,7 +94,7 @@ async function attemptStreamAndVerify(params: {
   const { ai, model, thinkingLevel, contents, systemInstruction, maxPages, budgetMs } = params;
   const startedAt = Date.now();
 
-  const streamTimeoutMs = model === 'gemini-3.5-flash-lite' ? 2400 : 5000;
+  const streamTimeoutMs = model === 'gemini-3.5-flash-lite' ? 8000 : 20000;
   const stream = await ai.models.generateContentStream({
     model,
     contents,
@@ -123,7 +123,8 @@ async function attemptStreamAndVerify(params: {
         const author = match[2].trim();
         if (title && author) {
           candidateTitles[idx] = { title, author };
-          const remaining = Math.max(600, budgetMs - (Date.now() - startedAt));
+          const minVerifyMs = model === 'gemini-3.5-flash-lite' ? 1400 : 2500;
+          const remaining = Math.max(minVerifyMs, budgetMs - (Date.now() - startedAt));
           const allowPre1990 = isInPriorityLibrary(title);
           verificationPromises[idx] = verifyBookInCatalogueFast(
             title,
@@ -173,7 +174,8 @@ async function attemptStreamAndVerify(params: {
     throw new Error('Could not parse candidate recommendations. Please try again.');
   }
 
-  const remainingBudget = Math.max(200, budgetMs - (Date.now() - startedAt));
+  const minWaitAfterStream = model === 'gemini-3.5-flash-lite' ? 950 : 2200;
+  const remainingBudget = Math.max(minWaitAfterStream, budgetMs - (Date.now() - startedAt));
   await new Promise<void>((resolve) => {
     let done = false;
     const finish = () => {

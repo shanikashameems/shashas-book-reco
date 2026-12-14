@@ -1,0 +1,6 @@
+{
+  "name": "SHASHA'S BOOK RECO",
+  "description": "An immersive 3D private library experience that recommends one verified book tailored to your five-question reader profile.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

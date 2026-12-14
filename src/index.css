@@ -1,0 +1,70 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Google Sans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Google Sans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-walnut-950: #0E0906;
+  --color-walnut-900: #160F0A;
+  --color-walnut-800: #241810;
+  --color-walnut-700: #362418;
+  --color-ivory-100: #F5EFE4;
+  --color-ivory-200: #E5D9C3;
+  --color-ivory-400: #B3A38B;
+  --color-ivory-500: #8D7E68;
+  --color-gold-400: #D8B476;
+  --color-gold-500: #C59B5F;
+  --color-gold-600: #9E7842;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #120c08;
+    color: #f5efe4;
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-editorial {
+    font-family: var(--font-sans);
+    letter-spacing: -0.02em;
+  }
+}
+
+/* Custom subtle scrollbars for results panel on smaller viewports */
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(18, 12, 8, 0.8);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(197, 155, 95, 0.28);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(197, 155, 95, 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

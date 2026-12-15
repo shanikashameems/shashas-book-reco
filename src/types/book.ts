@@ -28,7 +28,7 @@ export interface VerifiedBook {
   isbn?: string;
   coverUrl: string | null;
   proxiedCoverUrl: string | null;
-  source: 'google_books' | 'open_library' | 'hybrid';
+  source: 'google_books' | 'open_library' | 'apple_books' | 'hybrid';
   infoLink?: string;
 }
 

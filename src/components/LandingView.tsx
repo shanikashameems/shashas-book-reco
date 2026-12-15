@@ -19,13 +19,12 @@ export function LandingView({ onStart }: LandingViewProps) {
     const ctx = gsap.context(() => {
       gsap.fromTo(
         '.landing-reveal',
-        { y: 24, opacity: 0 },
+        { y: 10 },
         {
           y: 0,
-          opacity: 1,
-          duration: 1.05,
-          stagger: 0.14,
-          ease: 'power3.out',
+          duration: 0.45,
+          stagger: 0.05,
+          ease: 'power2.out',
           clearProps: 'transform',
         }
       );

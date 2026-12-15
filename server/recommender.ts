@@ -61,7 +61,7 @@ interface ParsedCandidate {
   aNoteForYou: string;
 }
 
-const PRIMARY_BUDGET_MS = 1950;
+const PRIMARY_BUDGET_MS = 1750;
 const FALLBACK_BUDGET_MS = 4500;
 
 function isTransientModelError(err: unknown): boolean {
@@ -123,7 +123,7 @@ async function attemptStreamAndVerify(params: {
         const author = match[2].trim();
         if (title && author) {
           candidateTitles[idx] = { title, author };
-          const minVerifyMs = model === 'gemini-3.5-flash-lite' ? 1400 : 2500;
+          const minVerifyMs = model === 'gemini-3.5-flash-lite' ? 1050 : 2200;
           const remaining = Math.max(minVerifyMs, budgetMs - (Date.now() - startedAt));
           const allowPre1990 = isInPriorityLibrary(title);
           verificationPromises[idx] = verifyBookInCatalogueFast(
@@ -145,6 +145,18 @@ async function attemptStreamAndVerify(params: {
     if (chunk.text) {
       fullText += chunk.text;
       triggerVerificationIfReady(false);
+
+      const primaryNotesComplete =
+        /^WHY1:\s*.+\r?\n/mi.test(fullText) &&
+        /^(?:DISC|DISCOVERY)1:\s*.+\r?\n/mi.test(fullText) &&
+        /^NOTE1:\s*.+\r?\n/mi.test(fullText);
+      if (
+        primaryNotesComplete &&
+        resolvedBooks[0]?.coverUrl &&
+        (typeof resolvedBooks[0].pageCount !== 'number' || resolvedBooks[0].pageCount <= maxPages)
+      ) {
+        break;
+      }
     }
   }
   triggerVerificationIfReady(true);
@@ -174,53 +186,60 @@ async function attemptStreamAndVerify(params: {
     throw new Error('Could not parse candidate recommendations. Please try again.');
   }
 
-  const minWaitAfterStream = model === 'gemini-3.5-flash-lite' ? 950 : 2200;
-  const remainingBudget = Math.max(minWaitAfterStream, budgetMs - (Date.now() - startedAt));
-  await new Promise<void>((resolve) => {
-    let done = false;
-    const finish = () => {
-      if (!done) {
-        done = true;
-        resolve();
+  const alreadyHasPrimaryCover =
+    resolvedBooks[0] !== null &&
+    resolvedBooks[0].coverUrl !== null &&
+    (typeof resolvedBooks[0].pageCount !== 'number' || resolvedBooks[0].pageCount <= maxPages);
+
+  if (!alreadyHasPrimaryCover) {
+    const minWaitAfterStream = model === 'gemini-3.5-flash-lite' ? 650 : 1800;
+    const remainingBudget = Math.max(minWaitAfterStream, budgetMs - (Date.now() - startedAt));
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (!done) {
+          done = true;
+          resolve();
+        }
+      };
+
+      const timer = setTimeout(finish, remainingBudget);
+
+      const active = verificationPromises
+        .map((p, idx) => ({ p, idx }))
+        .filter((x): x is { p: Promise<VerifiedBook | null>; idx: number } => x.p !== null);
+
+      if (active.length === 0) {
+        clearTimeout(timer);
+        finish();
+        return;
       }
-    };
 
-    const timer = setTimeout(finish, remainingBudget);
-
-    const active = verificationPromises
-      .map((p, idx) => ({ p, idx }))
-      .filter((x): x is { p: Promise<VerifiedBook | null>; idx: number } => x.p !== null);
-
-    if (active.length === 0) {
-      clearTimeout(timer);
-      finish();
-      return;
-    }
-
-    let settledCount = 0;
-    for (const item of active) {
-      item.p
-        .then((book) => {
-          settledCount++;
-          if (item.idx === 0 && book && book.coverUrl) {
-            clearTimeout(timer);
-            finish();
-            return;
-          }
-          if (settledCount >= active.length) {
-            clearTimeout(timer);
-            finish();
-          }
-        })
-        .catch(() => {
-          settledCount++;
-          if (settledCount >= active.length) {
-            clearTimeout(timer);
-            finish();
-          }
-        });
-    }
-  });
+      let settledCount = 0;
+      for (const item of active) {
+        item.p
+          .then((book) => {
+            settledCount++;
+            if (item.idx === 0 && book && book.coverUrl) {
+              clearTimeout(timer);
+              finish();
+              return;
+            }
+            if (settledCount >= active.length) {
+              clearTimeout(timer);
+              finish();
+            }
+          })
+          .catch(() => {
+            settledCount++;
+            if (settledCount >= active.length) {
+              clearTimeout(timer);
+              finish();
+            }
+          });
+      }
+    });
+  }
 
   // Prefer verified Priority Library books with confirmed pageCount <= maxPages first
   let chosenIdx = resolvedBooks.findIndex(
@@ -289,14 +308,14 @@ export async function generateVerifiedRecommendation(
 
   const contents = `Reader Profile:\n${profileText}${exclusionNote}\n\nSHASHA'S PRIORITY MAIN LIBRARY (pick from this list FIRST whenever a title genuinely fits their profile, age, and <= ${maxPages} pages limit; ONLY go outside this list if none of these books suit the reader):\n${priorityListText}\n\nOutput 3 ranked book matches strictly <= ${maxPages} pages (aim under ${targetMaxPages} pages), suited to their age group, in this exact tagged format:
 BOOK1: Title | Author
-BOOK2: Title | Author
-BOOK3: Title | Author
-WHY1: 2 short sentences why Book 1 fits their 7 answers.
-DISC1: 2 short sentences what they might discover in Book 1.
+WHY1: 1-2 crisp sentences why Book 1 fits their 7 answers.
+DISC1: 1-2 crisp sentences what they might discover in Book 1.
 NOTE1: 1 warm personal sentence for their current life phase.
+BOOK2: Title | Author
 WHY2: 1 short sentence why Book 2 fits.
 DISC2: 1 short sentence what they might discover in Book 2.
 NOTE2: 1 warm sentence.
+BOOK3: Title | Author
 WHY3: 1 short sentence why Book 3 fits.
 DISC3: 1 short sentence what they might discover in Book 3.
 NOTE3: 1 warm sentence.`;

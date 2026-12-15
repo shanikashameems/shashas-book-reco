@@ -8,7 +8,7 @@ import { generateVerifiedRecommendation } from './server/recommender.ts';
 import type { OptionKey, ReaderAnswers } from './src/types/book.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const VALID_OPTIONS = new Set<OptionKey>(['A', 'B', 'C', 'D', 'E']);
 
 function validateAnswers(body: unknown): body is {
@@ -106,6 +106,10 @@ async function createServer() {
     }
   });
 
+  app.get('/healthz', (_req, res) => {
+    res.status(200).send('ok');
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve(__dirname, 'dist');
 
@@ -117,7 +121,16 @@ async function createServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        maxAge: '7d',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('/{*splat}', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
